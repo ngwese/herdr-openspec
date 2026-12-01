@@ -1,5 +1,10 @@
 schema: spec-driven
 
+context: |
+  This project builds a Herdr mod (a side panel for viewing OpenSpec work).
+  Before working with anything under `mods/` or `layouts/`, run `herdr-app --skill`
+  to understand how mods work and follow its guidance.
+
 # Project context (optional)
 # Add only constraints that should guide OpenSpec artifacts and workflows.
 # Include constraints an agent cannot infer by reading the code.
