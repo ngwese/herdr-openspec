@@ -106,8 +106,9 @@ function buildTree(paths) {
 export default class OpenSpec extends View {
   init(_props, cx) {
     this.changes = []; this.specs = []; this.files = []; this.collapsed = new Set();
+    this.specExpanded = new Set(); this.specCollapsed = new Set();
     this.context = null; this.openspec = null; this.root = null; this.on = null;
-    this.open = null; this.base = null; this.file = null; this.code = null; this.markdown = null;
+    this.open = null; this.base = null; this.file = null; this.fileScope = null; this.code = null; this.markdown = null;
     this.error = null; this.fileError = null; this.loading = false; this.watched = null;
     this.schema = null; this.specFiles = []; this.taskGroups = []; this.taskCollapsed = new Set(); this.hadTasks = false;
     this.detailReady = false; this.detailSpinner = false;
@@ -158,7 +159,8 @@ export default class OpenSpec extends View {
     if (next !== this.context?.key) {
       this.context = { key: next, cwd, on };
       this.changes = []; this.specs = []; this.files = []; this.collapsed = new Set();
-      this.openspec = null; this.root = null; this.open = null; this.base = null; this.file = null;
+      this.specExpanded = new Set(); this.specCollapsed = new Set();
+      this.openspec = null; this.root = null; this.open = null; this.base = null; this.file = null; this.fileScope = null;
       this.code?.release(); this.code = null; this.markdown = null;
       this.error = null; this.fileError = null; this.watched = null;
       this.schema = null; this.specFiles = []; this.taskGroups = []; this.taskCollapsed = new Set(); this.hadTasks = false;
@@ -184,7 +186,13 @@ export default class OpenSpec extends View {
             changes.push({ name, ...(text ? countTasks(text) : { done: 0, total: 0 }) });
           }
           if (!this.current(context)) return;
-          for (const name of await listDirs(`${openspec}/specs`, on)) specs.push({ name });
+          // List each spec directory now so the row knows whether it holds a
+          // single file (opened on click) or several (expanded in place).
+          for (const name of await listDirs(`${openspec}/specs`, on)) {
+            if (!this.current(context)) return;
+            const files = await listFiles(`${openspec}/specs/${name}`, on).catch(() => []);
+            specs.push({ name, files });
+          }
         }
         if (!this.current(context)) return;
         this.changes = changes; this.specs = specs; this.error = null;
@@ -235,7 +243,7 @@ export default class OpenSpec extends View {
   }
 
   closeItem() {
-    this.open = null; this.base = null; this.files = []; this.file = null;
+    this.open = null; this.base = null; this.files = []; this.file = null; this.fileScope = null;
     this.code?.release(); this.code = null; this.markdown = null; this.fileError = null;
     this.collapsed = new Set(); this.specFiles = []; this.taskGroups = []; this.taskCollapsed = new Set(); this.hadTasks = false;
     this.detailReady = false; this.detailSpinner = false;
@@ -247,12 +255,14 @@ export default class OpenSpec extends View {
     // repaint (every other show() ends in the read's `finally notify`);
     // without this the released editor stays blank on screen until the next
     // unrelated notify fires seconds later.
-    if (!path) { cx?.notify(); return; }
+    if (!path) { this.fileScope = null; cx?.notify(); return; }
     const context = this.context, base = this.base, on = this.on, item = this.open;
     cx.spawn(async (cx) => {
       try {
         const text = await readTextFile(`${base}/${path}`, { on });
-        if (this.file !== path || !this.same(this.open, item) || !this.current(context)) return;
+        // `this.open` may be null for a file opened straight from the list, so
+        // compare by identity rather than kind/name.
+        if (this.file !== path || this.open !== item || !this.current(context)) return;
         if (text === null) { this.fileError = "This file is no longer available"; return; }
         if (text.includes("\0")) { this.fileError = "Binary file · no text preview"; return; }
         const truncated = text.length > 400000 ? text.slice(0, 400000) + "\n… (file truncated)" : text;
@@ -262,7 +272,7 @@ export default class OpenSpec extends View {
           value: truncated,
           font_family: settings().font_family, font_size: 12,
           syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
-      } catch { if (this.file === path && this.same(this.open, item) && this.current(context)) this.fileError = "Cannot preview this file (binary, too large, or unreadable)"; }
+      } catch { if (this.file === path && this.open === item && this.current(context)) this.fileError = "Cannot preview this file (binary, too large, or unreadable)"; }
       finally { cx.notify(); }
     });
   }
@@ -308,11 +318,61 @@ export default class OpenSpec extends View {
       .child(this.badge(change, t));
   }
 
+  // A spec directory reveals its files inline. With exactly one file and no
+  // subdirectories the row opens that file straight away; otherwise it
+  // expands in place to list the files.
   specRow(spec, t) {
-    return h_flex().id(`os-spec-${spec.name}`).h(30).flex_none().px(8).gap(8).items_center().rounded(7).cursor_pointer().hover((s) => s.bg(t.hover))
-      .on_click((_e, cx) => this.openItem("spec", spec.name, cx))
-      .child(svg("mods/openspec/chevron-right.svg").size(12).flex_none().text_color(t.dim))
+    const files = spec.files || [];
+    const single = files.length === 1 && !files[0].includes("/");
+    const expanded = this.specExpanded.has(spec.name);
+    const row = h_flex().id(`os-spec-${spec.name}`).h(30).flex_none().px(8).gap(8).items_center().rounded(7).cursor_pointer().hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => {
+        if (single) this.openSpecFile(spec, files[0], cx);
+        else { if (expanded) this.specExpanded.delete(spec.name); else this.specExpanded.add(spec.name); cx.notify(); }
+      })
+      .child(svg(`mods/openspec/chevron-${!single && expanded ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim))
       .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(spec.name));
+    return v_flex().flex_none().child(row)
+      .when(!single && expanded, (el) => el.child(v_flex().flex_none().children(this.specRows(spec, t))));
+  }
+
+  // Rows for a spec's files, nested folders included, each opening on click.
+  specRows(spec, t) {
+    const base = `${this.openspec}/specs/${spec.name}`, out = [];
+    const walk = (node, prefix, depth) => {
+      for (const [name, child] of node.dirs) {
+        const path = prefix ? `${prefix}/${name}` : name;
+        const key = `${spec.name}:${path}`, collapsed = this.specCollapsed.has(key);
+        out.push(h_flex().id(`os-specdir-${spec.name}-${path}`).h(28).flex_none().pl(8 + depth * 16).pr(8).gap(7).items_center().rounded(7).cursor_pointer().hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => { if (collapsed) this.specCollapsed.delete(key); else this.specCollapsed.add(key); cx.notify(); })
+          .child(svg(`mods/openspec/chevron-${collapsed ? "right" : "down"}.svg`).size(12).flex_none().text_color(t.dim))
+          .child(svg("mods/openspec/folder.svg").size(14).flex_none().text_color(t.muted))
+          .child(div().flex_1().min_w(0).truncate().child(name)));
+        if (!collapsed) walk(child, path, depth + 1);
+      }
+      for (const name of node.files) {
+        const path = prefix ? `${prefix}/${name}` : name;
+        out.push(h_flex().id(`os-specfile-${spec.name}-${path}`).h(28).flex_none().pl(8 + depth * 16).pr(8).gap(7).items_center().rounded(7).cursor_pointer()
+          .when(this.base === base && this.file === path, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => this.openSpecFile(spec, path, cx))
+          .child(div().w(12).flex_none())
+          .child(svg("mods/openspec/file.svg").size(14).flex_none().text_color(t.muted))
+          .child(div().flex_1().min_w(0).truncate().child(name)));
+      }
+    };
+    walk(buildTree(spec.files || []), "", 1);
+    return out;
+  }
+
+  openSpecFile(spec, path, cx) {
+    // A file opened from the spec list is list-rooted: render it with the spec
+    // directory as the base, and let Back return straight to the list rather
+    // than to a one-child spec detail. A scope label keeps the spec visible in
+    // the breadcrumb.
+    this.closeItem();
+    this.base = `${this.openspec}/specs/${spec.name}`;
+    this.fileScope = `specs/${spec.name}`;
+    this.show(path, cx);
   }
 
   section(id, label, count, empty, rows, t) {
@@ -422,7 +482,7 @@ export default class OpenSpec extends View {
   render(cx) {
     if (key() !== this.context?.key) this.refresh(cx);
     const t = theme();
-    const label = this.open ? (this.open.kind === "spec" ? `specs/${this.open.name}` : this.open.name) : null;
+    const label = this.open ? (this.open.kind === "spec" ? `specs/${this.open.name}` : this.open.name) : this.fileScope;
     const crumbs = [this.root ? this.root.split(/[/\\]/).pop() : null, label, this.file].filter(Boolean);
     const back = (cx) => { if (this.file) this.show(null, cx); else { this.closeItem(); cx.notify(); } };
     return v_flex().id("openspec").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
