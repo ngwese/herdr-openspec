@@ -361,9 +361,11 @@ export default class OpenSpec extends View {
   }
 
   taskLine(task, i, t) {
-    return h_flex().id(`os-taskline-${i}`).h(24).flex_none().pl(31).pr(8).gap(7).items_center()
+    // No fixed height or truncate: a long description wraps and the row grows,
+    // with the marker top-aligned to the first line.
+    return h_flex().id(`os-taskline-${i}`).flex_none().pl(31).pr(8).py(4).gap(7).items_start()
       .child(div().w(12).flex_none().text_size(12).text_color(task.done ? t.done : t.muted).child(task.done ? "\u2713" : "\u25CB"))
-      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(task.done ? t.dim : t.foreground).child(task.text));
+      .child(div().flex_1().min_w(0).whitespace_normal().text_size(12).text_color(task.done ? t.dim : t.foreground).child(task.text));
   }
 
   // The structured spec-driven change detail: the change's own documents as
