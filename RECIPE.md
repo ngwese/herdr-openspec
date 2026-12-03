@@ -8,7 +8,7 @@ A right-side panel for repos that use [OpenSpec](https://github.com/Fission-AI/O
 
 The panel is a card in the right-hand column, the same shape as Herdr's Files and Changes panels: rounded 10px, theme `background`, a 1px `border`, 13px text in the theme `foreground`, filling the column it is docked in (the layout gives it 368px wide, min 280, max 900).
 
-- **Header, 42px:** the word "OpenSpec" in semibold on the left; on the right, dim 12px breadcrumbs of where you are (`repo / change / file`). A back arrow (20px wide, theme `muted`) appears once you are inside a change, a spec, or a file.
+- **Header, 42px** (32px, medium "OpenSpec", when the layout draws the panel `bare`): the word "OpenSpec" in semibold on the left; on the right, dim 12px breadcrumbs of where you are (`repo / change / file`). A back arrow (20px wide, theme `muted`) appears once you are inside a change, a spec, or a file.
 - **Changes section (top):** a 30px sub-header row — "Changes" in semibold `muted` 12px, a spacer, and the change count in `dim` 11px — over a scrolling list. Each change is a 30px row: a 12px chevron-right in `dim`, the change name (theme `foreground`, truncating), and a right-aligned completion badge. The badge is a 40px progress bar over a `raised` track — fill `done` when every task is checked, else `accent`, minimum 2px — plus `done/total` in 11px (`done` when complete, else `muted`); a change with no `tasks.md` shows a `—`.
 - **Divider:** a draggable horizontal handle between the two sections.
 - **Specs section (bottom):** the same 30px sub-header — "Specs" and the spec count — over a scrolling list of the capabilities in `openspec/specs/`, each a 30px row with a chevron-right and the name.
@@ -31,11 +31,13 @@ Everything follows `theme()`, so it matches the person's light or dark appearanc
 
 One layout and two mods, plus Herdr's shipped mods.
 
-- **`layouts/main-openspec.json`** — a clone of Herdr's `main` layout (`cloned_from: {name: "main"}`), so it keeps the spaces/agents sidebar (`spaces`, `agents`, `workspace-chrome` in a 46px brand bar and a 69px footer), the 42px tab bar, the tab block with a `pane` frame (radius 10, `border`, `focus` `accent`, a 30px `pane` header), the 28px `workspace-status` bar, and the right panel column (368px, hidden by default). Two changes from `main`:
-  - the `panel-body` stack gains a third child, `{ "id": "openspec", "content": { "mod": "openspec" } }`, after `files` and `changes`;
-  - the `tabs` block points at `tabs-openspec` instead of Herdr's `tabs`.
-- **`mods/openspec/`** — `main.js` (a `View`), `mod.json` `{ "place": "none" }` (it is only where the layout puts it), and five icons: `openspec.svg` (a list-checks glyph for the tab button), `chevron-down.svg`, `chevron-right.svg`, `file.svg`, `folder.svg`. No `props`.
-- **`mods/tabs-openspec/`** — a clone of Herdr's `tabs` mod (`cloned_from: {name: "tabs", version: "0.1.15"}`) with its Windows title-bar icons copied in. One change from `tabs`: it always offers an OpenSpec panel button (`panelButton("openspec", "OpenSpec", "mods/openspec/openspec.svg")`) by appending `"openspec"` to the `workspace.panels` list it reads, so the per-space panel memory and the button both include it.
+- **`layouts/main-openspec.json`** — a clone of Herdr 0.1.19's `main` layout (`cloned_from: {name: "main", version: "0.1.19"}`), so it keeps the "sheet" shell: the `sheet-side` sidebar (spaces grouped by machine, agents and their helpers), the 46px `sheet-tabs` tab row, the `sheet-pane` pane header, the 8px sheet margins with rounded corners, the root layout options (pane gaps, sidebar button, space marks, helpers — there is no status row), and the right panel column (368px, hidden by default) whose `files`/`changes` blocks are drawn `bare`. Two structural changes from `main`:
+  - the `panel-body` stack gains a third child, `{ "id": "openspec", "content": { "mod": "openspec", "props": { "bare": true } } }`, after `files` and `changes`;
+  - the `tabs` block points at `tabs-openspec` instead of Herdr's `sheet-tabs`.
+
+  The root `preview` also points at the clone's own svg.
+- **`mods/openspec/`** — `main.js` (a `View`), `mod.json` `{ "place": "none" }` (it is only where the layout puts it), and five icons: `openspec.svg` (a list-checks glyph for the tab button), `chevron-down.svg`, `chevron-right.svg`, `file.svg`, `folder.svg`. It reads `props.bare` to drop its own card (border, background, rounded corners) and shrink its header when the layout asks, matching Herdr's Files and Changes panels.
+- **`mods/tabs-openspec/`** — a clone of Herdr 0.1.19's `sheet-tabs` mod (`cloned_from: {name: "sheet-tabs", version: "0.1.19"}`), carrying `main.js`, the shared `sidebar.js` helper, the two `foot-*.svg` tab feet and `preview.svg`. One integration change from `sheet-tabs`: it always offers an OpenSpec panel button (`panelButton("openspec", "OpenSpec", "mods/openspec/openspec.svg")`) by appending `"openspec"` to the `workspace.panels` list it reads and adding its width to the responsive label/icon math, so the per-space panel memory and the button both include it. The Windows window icons still come from the shipped `mods/tabs/`.
 - **`herdr` functions the mod calls:** `spaces`, `panes`, `focused`, `theme`, `settings`, `exec`, `readTextFile`, `watchFolder`. It calls no commands (`run`) and opens no overlays.
 - **Programs it runs:** `sh -c` scripts through `exec` — one that walks up from the pane's folder to `openspec/changes`, one that lists a folder's subfolders, and one that lists a folder's files (`find . -type f ! -name '.*' | sed 's|^\./||' | sort`). Completion counts and file previews are read with `readTextFile`. `on` is passed through, so the same scripts run on a remote space's machine.
 - **Art:** the five SVGs above; everything else is theme colors and the kit's `Editor`, `TextView`, `v_resizable`, `resizable_panel`, `h_flex`, `v_flex`.
@@ -43,7 +45,7 @@ One layout and two mods, plus Herdr's shipped mods.
 ## Watch out
 
 - **Unix only.** The scripts use `sh`, `dirname`, `find`, `sed`, and `sort`. On a Windows machine (local or remote) `exec("sh", …)` fails and the panel shows an error instead of a list. The Files panel's PowerShell fallback was not ported.
-- The two mods are **clones of Herdr's shipped `main` layout and `tabs` mod**, so they do not pick up future Herdr updates to those. Re-clone if Herdr changes them.
+- The two mods are **clones of Herdr's shipped `main` layout and `sheet-tabs` mod** (0.1.19), so they do not pick up future Herdr updates to those. Re-clone if Herdr changes them.
 - **`.openspec.yaml` is hidden** (all dotfiles are), and `archive/` is excluded from the changes list by name. A repo whose OpenSpec layout differs (changes not under `openspec/changes`) will read as "No OpenSpec folder in this repo".
 - The folder walk starts at the focused pane's folder; a pane in an unrelated folder shows the empty message. There is no repo picker.
 - File previews cap the text at 400,000 characters (appending "… (file truncated)") and detect binary by a NUL byte; there is no per-line cap.

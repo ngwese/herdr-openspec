@@ -27,5 +27,6 @@ Then switch to the **OpenSpec** layout with `ctrl-shift-l` (or `herdr-app do lay
 ## Notes
 
 - Requires a Unix shell (`sh`, `find`, `sed`) on the machine the repo lives on.
-- The layout and tab bar are copies of Herdr's shipped `main` layout and `tabs` mod, so they won't pick up future Herdr updates to those.
+- The layout and tab bar are copies of Herdr's shipped `main` layout and `sheet-tabs` mod, rebased on Herdr 0.1.19's "sheet" shell, so they won't pick up future Herdr updates to those. Re-clone from a newer Herdr to rebase them again.
+- Installing over an older copy: the layout's node ids changed, so saved clicks under `layouts/.state/main-openspec.json` may not map. Delete that file for a clean start, then switch to the layout with `ctrl-shift-l`.
 - `RECIPE.md` describes how it's built, if you want to rebuild or adapt it.

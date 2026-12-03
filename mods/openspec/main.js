@@ -3,7 +3,7 @@
 // it carries and preview them like the Files panel does.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, TextView, v_resizable, resizable_panel } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings } from "herdr";
+import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, props } from "herdr";
 
 // The same folder rule as the Files and Changes panels: the focused pane's
 // folder, on its machine.
@@ -481,15 +481,19 @@ export default class OpenSpec extends View {
 
   render(cx) {
     if (key() !== this.context?.key) this.refresh(cx);
-    const t = theme();
+    const t = theme(), bare = props()?.bare === true;
     const label = this.open ? (this.open.kind === "spec" ? `specs/${this.open.name}` : this.open.name) : this.fileScope;
     const crumbs = [this.root ? this.root.split(/[/\\]/).pop() : null, label, this.file].filter(Boolean);
     const back = (cx) => { if (this.file) this.show(null, cx); else { this.closeItem(); cx.notify(); } };
-    return v_flex().id("openspec").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
-      .child(h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
+    // `bare` drops the panel's own card so it sits flush in the layout's surface,
+    // matching Herdr's Files and Changes panels when the layout asks for it.
+    return v_flex().id("openspec").size_full().min_h(0).overflow_hidden().text_color(t.foreground)
+      .when(bare, (el) => el.text_size(12.5))
+      .when(!bare, (el) => el.rounded(10).bg(t.background).border_1().border_color(t.border).text_size(13))
+      .child(h_flex().h(bare ? 32 : 42).flex_none().px(14).gap(8).items_center().when(!bare, (el) => el.border_b(1).border_color(t.border))
         .when(Boolean(this.file) || Boolean(this.open), (el) => el.child(div().id("openspec-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => back(cx)).child("←")))
-        .child(div().font_semibold().child("OpenSpec"))
-        .child(div().flex_1().min_w(0).truncate().text_right().text_size(12).text_color(t.dim).child(crumbs.join(" / "))))
+        .child((bare ? div().font_medium() : div().font_semibold()).child("OpenSpec"))
+        .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(crumbs.join(" / "))))
       .when(Boolean(this.file), (el) => el.child(
         this.markdown !== null
           ? v_flex().id("os-markdown").flex_1().min_h(0).overflow_y_scrollbar().px(14).py(10).text_color(t.foreground)
