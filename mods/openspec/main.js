@@ -3,7 +3,7 @@
 // it carries and preview them like the Files panel does.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, TextView, v_resizable, resizable_panel } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, props } from "herdr";
+import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, props, checking } from "herdr";
 
 // The same folder rule as the Files and Changes panels: the focused pane's
 // folder, on its machine.
@@ -109,9 +109,12 @@ export default class OpenSpec extends View {
     this.specExpanded = new Set(); this.specCollapsed = new Set();
     this.context = null; this.openspec = null; this.root = null; this.on = null;
     this.open = null; this.base = null; this.file = null; this.fileScope = null; this.code = null; this.markdown = null;
-    this.error = null; this.fileError = null; this.loading = false; this.watched = null;
+    this.error = null; this.fileError = null; this.loading = false; this.watched = null; this.watchPending = null; this.closed = false;
     this.schema = null; this.specFiles = []; this.taskGroups = []; this.taskCollapsed = new Set(); this.hadTasks = false;
     this.detailReady = false; this.detailSpinner = false;
+    // Checks render the view, but must not start background work that cannot
+    // settle in the checker's short-lived copy.
+    if (checking()) return;
     this.refresh(cx);
     cx.timer.every(10000, (cx) => this.refresh(cx));
   }
@@ -138,13 +141,36 @@ export default class OpenSpec extends View {
   }
 
   watch(dir, cx) {
-    if (this.on || this.watched === dir) return;
+    if (this.on || this.watched === dir || this.closed) return;
     this.watched = dir;
     const context = this.context;
     cx.spawn(async (cx) => {
-      try { while (this.context === context) { await watchFolder(dir); if (this.current(context)) this.refresh(cx); } }
+      try {
+        while (this.current(context) && !this.closed) {
+          const pending = watchFolder(dir);
+          this.watchPending = pending;
+          await pending;
+          if (this.watchPending === pending) this.watchPending = null;
+          if (!this.current(context) || this.closed) return;
+          this.refresh(cx);
+        }
+      }
       catch { if (this.context === context) this.watched = null; }
+      finally {
+        if (this.context === context && this.watchPending) this.cancelWatch();
+      }
     });
+  }
+
+  cancelWatch() {
+    this.watchPending?.cancel?.();
+    this.watchPending = null;
+    this.watched = null;
+  }
+
+  close() {
+    this.closed = true;
+    this.cancelWatch();
   }
 
   current(context) { return this.context === context && key() === context.key; }
@@ -157,6 +183,7 @@ export default class OpenSpec extends View {
     const { cwd, on } = location(), next = key();
     this.on = on;
     if (next !== this.context?.key) {
+      this.cancelWatch();
       this.context = { key: next, cwd, on };
       this.changes = []; this.specs = []; this.files = []; this.collapsed = new Set();
       this.specExpanded = new Set(); this.specCollapsed = new Set();
@@ -480,7 +507,7 @@ export default class OpenSpec extends View {
   }
 
   render(cx) {
-    if (key() !== this.context?.key) this.refresh(cx);
+    if (!checking() && key() !== this.context?.key) this.refresh(cx);
     const t = theme(), bare = props()?.bare === true;
     const label = this.open ? (this.open.kind === "spec" ? `specs/${this.open.name}` : this.open.name) : this.fileScope;
     const crumbs = [this.root ? this.root.split(/[/\\]/).pop() : null, label, this.file].filter(Boolean);
