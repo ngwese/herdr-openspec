@@ -23,12 +23,17 @@ const isMarkdown = (path) => /\.(md|markdown|mdx)$/i.test(path);
 // folder; prints nothing when the repo has none.
 async function findOpenSpec(cwd, on) {
   const script = `
-    dir="$1"
-    while [ -n "$dir" ] && [ "$dir" != "/" ]; do
-      [ -d "$dir/openspec/changes" ] && break
+    cd -- "$1" || exit 1
+    dir=$(pwd -P) || exit 1
+    while :; do
+      if [ -d "\${dir%/}/openspec/changes" ]; then
+        printf '%s' "\${dir%/}/openspec"
+        break
+      fi
+      [ -d "\${dir%/}/.git" ] && break
+      [ "$dir" = "/" ] && break
       dir=$(dirname "$dir")
     done
-    [ -d "$dir/openspec/changes" ] && printf '%s' "$dir/openspec"
     exit 0`;
   const r = await exec("sh", ["-c", script, "openspec", cwd], { on });
   if (r.code !== 0) throw new Error(r.stderr || "Cannot find OpenSpec");
@@ -115,8 +120,10 @@ export default class OpenSpec extends View {
     // Checks render the view, but must not start background work that cannot
     // settle in the checker's short-lived copy.
     if (checking()) return;
-    this.refresh(cx);
-    cx.timer.every(10000, (cx) => this.refresh(cx));
+    this.observeLocation(cx);
+    cx.timer.every(10000, (cx) => {
+      if (!this.discoveryTimer && !this.lookupPending) this.discover(cx, true);
+    });
   }
 
   // The project's configured schema name: the change's .openspec.yaml wins over
@@ -170,40 +177,82 @@ export default class OpenSpec extends View {
 
   close() {
     this.closed = true;
+    this.discoveryTimer?.cancel();
+    this.code?.release();
     this.cancelWatch();
   }
 
-  current(context) { return this.context === context && key() === context.key; }
-  same(a, b) { return Boolean(a && b && a.kind === b.kind && a.name === b.name); }
+  current(context) { return !this.closed && this.context === context; }
   has(item) { return (item.kind === "spec" ? this.specs : this.changes).some((x) => x.name === item.name); }
   itemDir(item) { return item.kind === "spec" ? `${this.openspec}/specs/${item.name}` : `${this.openspec}/changes/${item.name}`; }
 
+  observeLocation(cx) {
+    const target = location();
+    const locationKey = JSON.stringify(target);
+    if (locationKey === this.targetKey) return;
+
+    this.targetKey = locationKey;
+    this.lookupPending = null;
+    this.discoveryTimer?.cancel();
+    this.discoveryTimer = cx.timer.after(250, (cx) => {
+      this.discoveryTimer = null;
+      this.discover(cx, false);
+    });
+  }
+
+  discover(cx, poll) {
+    const target = location();
+    const locationKey = JSON.stringify(target);
+    if (this.closed || locationKey !== this.targetKey) return;
+    const request = {};
+    this.lookupPending = request;
+    const current = () => !this.closed && this.lookupPending === request && key() === locationKey;
+
+    cx.spawn(async (cx) => {
+      try {
+        const openspec = target.cwd ? await findOpenSpec(target.cwd, target.on) : null;
+        if (!current()) return;
+        this.discoveryError = null;
+        if (!this.context || this.openspec !== openspec || this.on !== target.on) {
+          this.cancelWatch();
+          this.context = {};
+          this.on = target.on;
+          this.openspec = openspec;
+          this.root = openspec?.slice(0, -"/openspec".length) || null;
+          this.closeItem();
+          this.specExpanded.clear();
+          this.specCollapsed.clear();
+          this.changes = [];
+          this.specs = [];
+          this.schema = null;
+          this.projectSchemaName = null;
+          this.error = null;
+          this.loading = false;
+          this.refresh(cx);
+        } else if (poll) {
+          this.refresh(cx);
+        }
+      } catch (e) {
+        if (current()) this.discoveryError = String(e);
+      } finally {
+        if (this.lookupPending === request) {
+          this.lookupPending = null;
+          if (!this.closed) cx.notify();
+        }
+      }
+    });
+  }
+
   refresh(cx) {
-    if (this.loading) return;
-    const { cwd, on } = location(), next = key();
-    this.on = on;
-    if (next !== this.context?.key) {
-      this.cancelWatch();
-      this.context = { key: next, cwd, on };
-      this.changes = []; this.specs = []; this.files = []; this.collapsed = new Set();
-      this.specExpanded = new Set(); this.specCollapsed = new Set();
-      this.openspec = null; this.root = null; this.open = null; this.base = null; this.file = null; this.fileScope = null;
-      this.code?.release(); this.code = null; this.markdown = null;
-      this.error = null; this.fileError = null; this.watched = null;
-      this.schema = null; this.specFiles = []; this.taskGroups = []; this.taskCollapsed = new Set(); this.hadTasks = false;
-      this.detailReady = false; this.detailSpinner = false;
-      this.loading = false;
-    }
-    if (!cwd) return;
-    const context = this.context;
+    if (this.loading || !this.openspec || this.closed) return;
+    const { context, openspec, on } = this;
     this.loading = true;
     cx.spawn(async (cx) => {
       try {
-        const openspec = await findOpenSpec(cwd, on);
+        const schema = await this.projectSchema(on, context);
         if (!this.current(context)) return;
-        this.openspec = openspec;
-        this.root = openspec ? openspec.replace(/[/\\]openspec$/, "") : null;
-        this.schema = openspec ? await this.projectSchema(on, context) : null;
+        this.projectSchemaName = schema;
+        if (!this.open) this.schema = schema;
         const changes = [], specs = [];
         if (openspec) {
           const names = (await listDirs(`${openspec}/changes`, on)).filter((n) => n !== "archive");
@@ -227,7 +276,7 @@ export default class OpenSpec extends View {
         if (this.open && !this.has(this.open)) this.closeItem();
         if (this.open) await this.loadFiles(this.open, context);
       } catch (e) { if (this.current(context)) this.error = String(e); }
-      finally { if (this.context === context) this.loading = false; cx.notify(); }
+      finally { if (this.current(context)) { this.loading = false; cx.notify(); } }
     });
   }
 
@@ -235,7 +284,7 @@ export default class OpenSpec extends View {
     if (!this.openspec || !item) return;
     const base = this.itemDir(item);
     const files = await listFiles(base, this.on);
-    if (!this.current(context) || !this.same(this.open, item)) return;
+    if (!this.current(context) || this.open !== item) return;
     this.base = base; this.files = files;
     // Structured change detail reads from the change's own files: the specs
     // tree (specs/<capability>/spec.md) and, for a change, the tasks.md groups
@@ -245,9 +294,9 @@ export default class OpenSpec extends View {
       const hadTasks = files.includes("tasks.md");
       const text = hadTasks ? await readTextFile(`${base}/tasks.md`, { on: this.on }).catch(() => null) : null;
       const meta = await this.schemaLine(`${base}/.openspec.yaml`, context);
-      if (!this.current(context) || !this.same(this.open, item)) return;
+      if (!this.current(context) || this.open !== item) return;
       this.hadTasks = hadTasks; this.taskGroups = parseTasks(text);
-      if (meta) this.schema = meta;
+      this.schema = meta ?? this.projectSchemaName;
     }
   }
 
@@ -263,8 +312,10 @@ export default class OpenSpec extends View {
     cx.timer.after(100, (cx) => { if (this.open === item && !this.detailReady) { this.detailSpinner = true; cx.notify(); } });
     cx.spawn(async (cx) => {
       try { await this.loadFiles(item, context); }
-      catch (e) { if (this.current(context) && this.same(this.open, item)) this.error = String(e); }
-      finally { this.detailReady = true; cx.notify(); }
+      catch (e) { if (this.current(context) && this.open === item) this.error = String(e); }
+      finally {
+        if (this.current(context) && this.open === item) { this.detailReady = true; cx.notify(); }
+      }
     });
     cx.notify();
   }
@@ -507,7 +558,7 @@ export default class OpenSpec extends View {
   }
 
   render(cx) {
-    if (!checking() && key() !== this.context?.key) this.refresh(cx);
+    if (!checking()) this.observeLocation(cx);
     const t = theme(), bare = props()?.bare === true;
     const label = this.open ? (this.open.kind === "spec" ? `specs/${this.open.name}` : this.open.name) : this.fileScope;
     const crumbs = [this.root ? this.root.split(/[/\\]/).pop() : null, label, this.file].filter(Boolean);
@@ -521,6 +572,7 @@ export default class OpenSpec extends View {
         .when(Boolean(this.file) || Boolean(this.open), (el) => el.child(div().id("openspec-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => back(cx)).child("←")))
         .child((bare ? div().font_medium() : div().font_semibold()).child("OpenSpec"))
         .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(crumbs.join(" / "))))
+      .when(Boolean(this.discoveryError), (el) => el.child(div().px(14).py(6).text_color(t.muted).child(this.discoveryError)))
       .when(Boolean(this.file), (el) => el.child(
         this.markdown !== null
           ? v_flex().id("os-markdown").flex_1().min_h(0).overflow_y_scrollbar().px(14).py(10).text_color(t.foreground)

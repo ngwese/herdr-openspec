@@ -19,12 +19,12 @@ Everything follows `theme()`, so it matches the person's light or dark appearanc
 
 ## How it behaves
 
-- **Which repo:** it uses the focused pane's folder on that pane's machine, exactly like the Files and Changes panels (`focused().pane` → `panes()[i].cwd`, falling back to `focused().cwd` and the active space's folder). It then walks up from that folder to the nearest `openspec/changes`, so it works from a subdirectory or a nested repo.
+- **Which repo:** it uses the focused pane's folder on that pane's machine, exactly like the Files and Changes panels (`focused().pane` → `panes()[i].cwd`, falling back to `focused().cwd` and the active space's folder). It then walks up from that folder to the nearest `openspec/changes`, checking the directory containing `.git/` before stopping there. The lookup starts after the focused location settles for 250 ms.
 - **Changes:** the immediate subfolders of `openspec/changes/`, with `archive/` and dotfolders skipped. Each change's completion comes from its `tasks.md`: a line counts when it matches `^\s*[-*]\s*\[([ xX])\]`; `[x]`/`[X]` are complete, `[ ]` is not. Wrapped task lines still have exactly one checkbox line, so only those count.
 - **Specs:** the immediate subfolders of `openspec/specs/`.
 - **Clicks:** a change or spec row opens its detail view; a folder row toggles open/closed; a file row previews the file; the back arrow steps out one level at a time (file → item → the two-section list). The panel never writes anything.
 - **The divider:** drag it to resize the two sections; the size is kept by the window under the id `openspec-split` and survives repaints (it resets when the window closes). The top section starts at 300px, each section has an 80px minimum.
-- **Live updates:** while the panel is local, it watches the `openspec/` folder and refreshes when anything under it changes; there is also a 10-second fallback timer (remote folders only get the timer). The open change, spec, and file stay put across refreshes, and are dropped if the folder moves to another repo.
+- **Live updates:** while the panel is local, it watches the `openspec/` folder and refreshes when anything under it changes; there is also a 10-second fallback timer (remote folders only get the timer). The open change, spec, and file stay put across refreshes and navigation within the same OpenSpec root. The panel resets when the resolved root or its machine changes.
 - No agent-status colors are used; the panel shows none of Herdr's working/blocked/done/idle states.
 
 ## Built from
